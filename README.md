@@ -27,7 +27,7 @@ With keybroker the key is never in the agent's process. What a successful inject
 ## Quick start
 
 ```bash
-git clone https://github.com/<you>/agent-keybroker && cd agent-keybroker
+git clone https://github.com/cardoner1993/agent-keybroker && cd agent-keybroker
 uv run python demo.py
 ```
 
@@ -62,7 +62,7 @@ Run the broker and the agent in different places. The broker side holds the keys
 Broker side (its own shell, service, OS user or container):
 
 ```bash
-uv tool install git+https://github.com/<you>/agent-keybroker   # or: pip install .
+uv tool install git+https://github.com/cardoner1993/agent-keybroker   # or: pip install .
 
 export KEYBROKER_SIGNING_KEY=$(keybroker keygen)                # anyone with this can mint tokens
 keybroker serve --config examples/grants.toml --audit audit.jsonl
