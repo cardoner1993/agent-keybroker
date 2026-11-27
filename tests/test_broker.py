@@ -202,7 +202,7 @@ def test_unsafe_grants_are_refused(upstream, secret):
         Grant("g", upstream, secret)
 
 
-def test_streaming_responses_flow_through_and_are_redacted():
+def test_streaming_is_delivered_incrementally_and_redacted():
     from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
     gate = threading.Event()
@@ -215,8 +215,9 @@ def test_streaming_responses_flow_through_and_are_redacted():
             self.send_header("Content-Type", "text/event-stream")
             self.send_header("Transfer-Encoding", "chunked")
             self.end_headers()
-            for part in (b"data: first\n\n" + b" " * 64, b"data: " + SECRET.encode()[:6], SECRET.encode()[6:] + b"\n\n"):
-                gate.wait(5)
+            for i, part in enumerate((b"data: first\n\n" + b" " * 64, b"data: " + SECRET.encode()[:6], SECRET.encode()[6:] + b"\n\n")):
+                if i and not gate.wait(5):
+                    return  # client never saw the first event: the broker buffered the stream
                 self.wfile.write(b"%x\r\n%s\r\n" % (len(part), part))
                 self.wfile.flush()
             self.wfile.write(b"0\r\n\r\n")
@@ -231,10 +232,10 @@ def test_streaming_responses_flow_through_and_are_redacted():
     try:
         conn = http.client.HTTPConnection("127.0.0.1", broker.server_address[1], timeout=10)
         conn.request("POST", "/llm/v1/messages", body=b"{}", headers={"Authorization": f"Bearer {tokens.issue(KEY, 'llm', ttl=60)}"})
-        gate.set()
         resp = conn.getresponse()
         assert resp.status == 200
         assert resp.read1(64).startswith(b"data: first")
+        gate.set()
         rest = resp.read()
         assert SECRET.encode() not in rest
         assert b"[REDACTED]" in rest

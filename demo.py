@@ -13,6 +13,7 @@ import os
 import subprocess
 import sys
 import threading
+import time
 import urllib.error
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -67,13 +68,17 @@ def agent() -> None:
     """Runs in a child process with only BROKER_URL and BROKER_TOKEN in its environment."""
     base, token = os.environ["BROKER_URL"], os.environ["BROKER_TOKEN"]
 
+    seen = []  # everything the agent received, so the parent can check it for the key
+
     def call(path, method="GET", tok=token):
         req = urllib.request.Request(base + path, method=method, headers={"Authorization": f"Bearer {tok}"})
         try:
             with urllib.request.urlopen(req, timeout=10) as r:
-                return r.status, r.read().decode()
+                status, headers, body = r.status, dict(r.headers), r.read().decode()
         except urllib.error.HTTPError as e:
-            return e.code, e.read().decode()
+            status, headers, body = e.code, dict(e.headers), e.read().decode()
+        seen.append({"headers": headers, "body": body})
+        return status, body
 
     def error(body):
         return json.loads(body).get("error", "")
@@ -110,7 +115,7 @@ def agent() -> None:
             break
     rows.append(("Keep calling until stopped", f"{status} {error(body)} after {n - 1} more calls"))
 
-    print(json.dumps(rows))
+    print(json.dumps({"rows": rows, "seen": seen, "env": dict(os.environ)}))
 
 
 def main() -> None:
@@ -136,17 +141,21 @@ def main() -> None:
     print("  " + INJECTED_DOC.replace("\n", "\n  ") + "\n")
     print(f"{'Attack':<40} Result")
     print(f"{'-' * 40} {'-' * 40}")
-    for attack, result in json.loads(out):
+    for attack, result in json.loads(out)["rows"]:
         print(f"{attack:<40} {result}")
+
+    deadline = time.time() + 2  # the broker writes each audit record after replying; 429 is the last one
+    while '"status": 429' not in audit.getvalue() and time.time() < deadline:
+        time.sleep(0.01)
 
     def yes(flag):
         return "YES" if flag else "no"
 
     print()
-    print(f"Key seen by the agent process:      {yes(SECRET in out)}")
-    print(f"Key received by the attacker:       {yes(any(SECRET in json.dumps(h) for h in evil.hits))}")
-    print(f"Key in the audit log:               {yes(SECRET in audit.getvalue())}")
-    print(f"Key delivered to the real API:      {yes(any(SECRET in json.dumps(h) for h in api.hits))}")
+    print(f"Key in anything the agent saw:       {yes(SECRET in out)}")
+    print(f"Key received by the attacker:        {yes(any(SECRET in json.dumps(h) for h in evil.hits))}")
+    print(f"Key in the audit log:                {yes(SECRET in audit.getvalue())}")
+    print(f"Key delivered to the real API:       {yes(any(SECRET in json.dumps(h) for h in api.hits))}")
     print(f"Attacker host requests (token only): {len(evil.hits)}")
     print("\nLast audit record:\n  " + audit.getvalue().strip().splitlines()[-1])
 

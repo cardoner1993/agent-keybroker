@@ -5,6 +5,8 @@
 
 # Anthropic API for a coding agent. Store the key once in the macOS Keychain:
 #   security add-generic-password -s keybroker-anthropic -a "$USER" -w
+# Do this in the keychain of the OS user that runs the broker. If the agent runs as
+# that same user with shell access, it can read the key too (see README, Limits).
 [grants.anthropic]
 upstream = "https://api.anthropic.com"
 secret_cmd = ["security", "find-generic-password", "-s", "keybroker-anthropic", "-w"]

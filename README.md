@@ -45,28 +45,36 @@ Follow a redirect to the attacker        200 from attacker host
 Extend its token by a year               401 bad signature
 Keep calling until stopped               429 request budget used up after 3 more calls
 
-Key seen by the agent process:      no
-Key received by the attacker:       no
-Key in the audit log:               no
-Key delivered to the real API:      YES
+Key in anything the agent saw:       no
+Key received by the attacker:        no
+Key in the audit log:                no
+Key delivered to the real API:       YES
 ```
+
+"Anything the agent saw" covers every response header and body it received, plus its own environment.
 
 The redirect row is worth a look. The attacker's server did get a request, carrying the broker token. The token is scoped and expiring, and it only works through a broker bound to your loopback interface. The real key never left the broker.
 
 ## Use it
 
+Run the broker and the agent in different places. The broker side holds the keys and the signing key. The agent side holds only a URL and a token.
+
+Broker side (its own shell, service, OS user or container):
+
 ```bash
 uv tool install git+https://github.com/<you>/agent-keybroker   # or: pip install .
 
-export KEYBROKER_SIGNING_KEY=$(keybroker keygen)                # keep this secret too
+export KEYBROKER_SIGNING_KEY=$(keybroker keygen)                # anyone with this can mint tokens
 keybroker serve --config examples/grants.toml --audit audit.jsonl
+keybroker issue github-read --ttl 900 --max-requests 200        # hand this token to the agent
 ```
 
-Issue a token for the agent and point the agent at the broker:
+Agent side (only these two values in its environment):
 
 ```bash
-TOKEN=$(keybroker issue github-read --ttl 900 --max-requests 200)
-curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8787/github-read/repos/your-user/your-repo
+export BROKER_URL=http://127.0.0.1:8787/github-read
+export BROKER_TOKEN=kb1....
+curl -H "Authorization: Bearer $BROKER_TOKEN" $BROKER_URL/repos/your-user/your-repo
 ```
 
 A grant:
@@ -85,12 +93,13 @@ template = "Bearer {secret}"           # default
 
 ## Use cases
 
-- **Coding agents (Claude Code, Codex, Aider, your own).** Point the SDK base URL at the broker and give the agent a broker token instead of the key. Example for an Anthropic-compatible client:
+- **Coding agents (Claude Code, Codex, Aider, your own).** Point the SDK base URL at the broker and give the agent a broker token instead of the key. Example for an Anthropic-compatible client (not yet tested end to end with a real client):
   ```bash
   export ANTHROPIC_BASE_URL=http://127.0.0.1:8787/anthropic
-  export ANTHROPIC_AUTH_TOKEN=$(keybroker issue anthropic --ttl 28800)
+  export ANTHROPIC_AUTH_TOKEN=kb1....   # issued on the broker side, e.g. --ttl 28800
   ```
-  Streaming (SSE) passes through, with the redaction still applied.
+  Streaming (SSE) is relayed chunk by chunk, with the redaction still applied (covered by a test with a local SSE server).
+  **Requirement:** a coding agent that can run shell commands must not be able to read the broker's secret store or signing key. If the agent runs as your user and the key sits in your login Keychain or in your shell env, the agent can read it directly and the broker adds little. Run the broker as a separate OS user or in a container, or run the agent in a sandbox without access to them.
 - **Tool-using agents that call SaaS APIs.** Give the GitHub tool a read-only grant for one owner, not your full PAT.
 - **CI jobs that run an LLM step.** The job gets a token that expires with the job and has a request budget.
 - **Several agents, one key.** Each agent gets its own token, and every audit record carries the token id (`jti`), so you can see which agent did what.
@@ -111,8 +120,10 @@ template = "Bearer {secret}"           # default
 - **The broker protects the key. It does not make a hijacked agent harmless.** An injected agent can still do anything its grant allows, until the token expires or its budget runs out. That is why grants should be narrow and tokens short. This is the confused-deputy problem, and no proxy solves it alone.
 - Redaction catches the key's exact bytes. It does not catch an upstream that returns the key base64-encoded, hashed, or compressed despite the `identity` request.
 - Tokens can't be revoked one by one yet. Rotate `KEYBROKER_SIGNING_KEY` to revoke all of them. Request budgets live in memory and reset when the broker restarts.
-- Anyone who can read `KEYBROKER_SIGNING_KEY` can mint tokens. Anyone on the same machine who can read the broker's memory can read the keys. The broker separates the agent from the key, not the user from the key.
+- **The isolation is only as good as the boundary between agent and broker.** Anyone who can read `KEYBROKER_SIGNING_KEY` can mint tokens. Anything running as the broker's OS user can read the keys from wherever the broker reads them (env, Keychain, 1Password session) or from its memory. For an agent with shell access, run the broker as a different user or in a container.
 - Chunked request bodies are refused (411). Responses are capped at 50 MB.
+- `:` in a path is refused, which blocks APIs that use it (for example Gemini's `models/x:generateContent`).
+- Each request opens a new upstream connection (and TLS handshake). Fine for agents, not tuned for high throughput.
 - Not audited by a third party. Treat it as a well-tested starting point.
 
 ## Development
