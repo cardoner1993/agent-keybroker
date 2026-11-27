@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.2 (27/11/2026)
+- `deploy/macos/install.sh`: one-command macOS service install (hidden user via `dscl` with a free uid/gid, Touch ID for sudo, launchd). Replaces the `sysadminctl` recipe, which did not create the user.
+- macOS isolation tested end to end with Claude Code: Touch ID approval, agent works, agent cannot read the key, use sudo or mint tokens.
+
 ## 0.2.1 (27/11/2026)
 - Denials (4xx) send `x-should-retry: false`, so SDK clients such as Claude Code stop instead of retrying an expired token for minutes.
 - Tested end to end with Claude Code through the broker.

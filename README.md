@@ -97,31 +97,25 @@ The point of a separate user: your agents run as you, the broker runs as a user 
 
 Secrets go in files only the service can read. `deploy/grants.toml` has one grant (Anthropic) whose key is read from `$KEYBROKER_SECRETS/anthropic`; add a grant only once its secret file exists, because the broker refuses to start with a missing secret. Python 3.11+ is required.
 
-These recipes are reviewed but not yet run end to end on every OS. CI runs the tests and the demo on Linux, macOS and Windows.
+The macOS recipe is tested end to end. The Linux and Windows recipes are reviewed but not yet run. CI runs the tests and the demo on all three.
 
-### macOS (launchd)
-
-```bash
-brew install python@3.12                                           # /usr/bin/python3 is too old
-sudo sysadminctl -addUser _keybroker -roleAccount -UID 399        # hidden service user, no login
-sudo /opt/homebrew/bin/python3.12 -m venv /opt/keybroker
-sudo /opt/keybroker/bin/pip install git+https://github.com/cardoner1993/agent-keybroker
-sudo mkdir -p /opt/keybroker/etc /opt/keybroker/var
-sudo sh -c '/opt/keybroker/bin/keybroker keygen > /opt/keybroker/etc/signing-key'
-sudo sh -c 'read -rs K && printf %s "$K" > /opt/keybroker/etc/anthropic'   # paste the key, Enter
-sudo cp deploy/grants.toml /opt/keybroker/etc/
-sudo chown -R _keybroker /opt/keybroker/etc /opt/keybroker/var && sudo chmod 700 /opt/keybroker/etc
-sudo cp deploy/macos/io.github.cardoner1993.keybroker.plist /Library/LaunchDaemons/
-sudo launchctl bootstrap system /Library/LaunchDaemons/io.github.cardoner1993.keybroker.plist
-```
-
-A background service has no unlocked login Keychain, so the key lives in a file only `_keybroker` can read.
-
-Turn on Touch ID for `sudo`, so approving a token needs your finger, which an agent can't fake:
+### macOS (launchd), tested
 
 ```bash
-sed 's/^#auth/auth/' /etc/pam.d/sudo_local.template | sudo tee /etc/pam.d/sudo_local
+brew install python@3.13                       # /usr/bin/python3 is too old
+sudo bash deploy/macos/install.sh              # asks for the API key once
 ```
+
+The script is safe to re-run. It:
+- creates the hidden user `_keybroker` with `dscl` (uid/gid 309, no shell, no password, no home);
+- installs into `/opt/keybroker`, owned by root, so your user can't change the code the service runs;
+- keeps the key and signing key in `/opt/keybroker/etc` (700, owned by `_keybroker`);
+- turns on Touch ID for `sudo` (`/etc/pam.d/sudo_local`);
+- starts the launchd service and checks it answers.
+
+A background service has no unlocked login Keychain, so the key lives in a file only `_keybroker` can read. Afterwards, delete any copy your own user can still read (Keychain item, env var, dotfile).
+
+Tested on this setup with Claude Code started by `keybroker run`, approved with Touch ID. Inside the agent's shell: no `sk-ant` value in `env`, `ANTHROPIC_AUTH_TOKEN` starts with `kb1.`, `cat /opt/keybroker/etc/anthropic` is `Permission denied`, `sudo -n true` needs a password, and `keybroker issue` fails without the signing key.
 
 ### Linux (systemd)
 
