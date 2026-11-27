@@ -1,11 +1,26 @@
 import argparse
 import os
+import re
 import secrets
+import shutil
+import subprocess
 import sys
 
 from . import tokens
-from .policy import load_grants
+from .policy import load_grants, read_grant_table
 from .proxy import Broker
+
+DEFAULTS = {  # where the deploy recipes put things
+    "darwin": ("_keybroker", "/opt/keybroker/bin/keybroker", "/opt/keybroker/etc/grants.toml", "/opt/keybroker/etc/signing-key"),
+    "linux": ("root", "/opt/keybroker/bin/keybroker", "/etc/keybroker/grants.toml", "/etc/keybroker/signing-key"),
+}
+
+
+def parse_ttl(text: str) -> int:
+    m = re.fullmatch(r"(\d+)([smhd]?)", text.strip())
+    if not m:
+        raise argparse.ArgumentTypeError(f"bad duration {text!r}, use e.g. 900, 30m, 8h")
+    return int(m[1]) * {"": 1, "s": 1, "m": 60, "h": 3600, "d": 86400}[m[2]]
 
 
 def _signing_key() -> bytes:
@@ -18,7 +33,55 @@ def _signing_key() -> bytes:
     return key.encode()
 
 
+def cmd_issue(args) -> None:
+    cfg = {}
+    if args.config:
+        table = read_grant_table(args.config)
+        if args.grant not in table:
+            sys.exit(f"keybroker: no grant {args.grant!r} in {args.config}")
+        cfg = table[args.grant]
+        max_ttl = int(cfg.get("max_ttl", 8 * 3600))
+        if args.ttl > max_ttl:
+            sys.exit(f"keybroker: ttl {args.ttl}s is above max_ttl {max_ttl}s for grant {args.grant}")
+    token = tokens.issue(_signing_key(), args.grant, args.ttl, args.max_requests)
+    if not args.env:
+        print(token)
+        return
+    url = f"{args.url.rstrip('/')}/{args.grant}"
+    env = cfg.get("env") or {"BROKER_URL": "{url}", "BROKER_TOKEN": "{token}"}
+    for k, v in env.items():
+        print(f"{k}={v.format(url=url, token=token)}")
+
+
+def cmd_run(args) -> None:
+    command = args.command[1:] if args.command[:1] == ["--"] else args.command
+    if not command:
+        sys.exit("keybroker run: give the agent command after --")
+    issue = [args.keybroker, "issue", args.grant, "--ttl", str(args.ttl), "--env", "--url", args.url]
+    if args.config:
+        issue += ["--config", args.config]
+    if args.same_user:
+        argv = issue
+    else:
+        if not shutil.which("sudo"):
+            sys.exit("keybroker run: needs sudo (on Windows, issue tokens from an elevated shell)")
+        # -k: ignore and don't refresh the sudo ticket, so the agent can't reuse this approval.
+        argv = ["sudo", "-k", "-u", args.user, "env", f"KEYBROKER_SIGNING_KEY_FILE={args.key_file}", *issue]
+    print(
+        f"keybroker: asking for grant={args.grant} ttl={args.ttl}s to run: {' '.join(command)}\n"
+        "keybroker: approve only if you started this.",
+        file=sys.stderr,
+    )
+    result = subprocess.run(argv, stdout=subprocess.PIPE, text=True)
+    if result.returncode != 0:
+        sys.exit(f"keybroker run: token request failed (exit {result.returncode}), not starting {command[0]}")
+    env = dict(os.environ)
+    env.update(line.split("=", 1) for line in result.stdout.splitlines() if "=" in line)
+    os.execvpe(command[0], command, env)
+
+
 def main(argv=None) -> None:
+    user, binary, config, key_file = DEFAULTS.get(sys.platform, DEFAULTS["linux"])
     p = argparse.ArgumentParser(prog="keybroker", description="Keep API keys out of your agents.")
     sub = p.add_subparsers(dest="cmd", required=True)
 
@@ -30,28 +93,41 @@ def main(argv=None) -> None:
 
     issue = sub.add_parser("issue", help="print a scoped broker token")
     issue.add_argument("grant")
-    issue.add_argument("--ttl", type=int, default=3600, help="seconds (default 3600)")
+    issue.add_argument("--ttl", type=parse_ttl, default=3600, help="900, 30m, 8h (default 1h)")
     issue.add_argument("--max-requests", type=int)
+    issue.add_argument("--config", help="grants TOML; enforces max_ttl and provides the env template")
+    issue.add_argument("--env", action="store_true", help="print KEY=value lines for the agent instead of the token")
+    issue.add_argument("--url", default="http://127.0.0.1:8787", help="broker URL used in --env output")
+
+    run = sub.add_parser("run", help="get a token (approved through sudo) and start an agent with it")
+    run.add_argument("--grant", required=True)
+    run.add_argument("--ttl", type=parse_ttl, default=8 * 3600, help="default 8h")
+    run.add_argument("--url", default="http://127.0.0.1:8787")
+    run.add_argument("--user", default=user, help=f"broker service user (default {user})")
+    run.add_argument("--keybroker", default=binary, help=f"keybroker binary the service user runs (default {binary})")
+    run.add_argument("--config", default=config, help=f"(default {config})")
+    run.add_argument("--key-file", default=key_file, help=f"signing key file (default {key_file})")
+    run.add_argument("--same-user", action="store_true", help="no sudo: for trying it out, gives no isolation")
+    run.add_argument("command", nargs=argparse.REMAINDER)
 
     sub.add_parser("keygen", help="print a new signing key")
 
     args = p.parse_args(argv)
     if args.cmd == "keygen":
         print(secrets.token_urlsafe(48))
-        return
-    key = _signing_key()
-    if args.cmd == "issue":
-        print(tokens.issue(key, args.grant, args.ttl, args.max_requests))
-        return
-
-    if args.host not in ("127.0.0.1", "localhost", "::1"):
-        print(f"keybroker: listening on {args.host}; anyone who can reach it can try tokens", file=sys.stderr)
-    audit = open(args.audit, "a") if args.audit else None
-    broker = Broker(load_grants(args.config), key, host=args.host, port=args.port, audit=audit)
-    print(f"keybroker: {len(broker.grants)} grant(s) on {broker.url}", file=sys.stderr)
-    try:
-        broker.serve_forever()
-    except KeyboardInterrupt:
-        pass
-    finally:
-        broker.server_close()
+    elif args.cmd == "issue":
+        cmd_issue(args)
+    elif args.cmd == "run":
+        cmd_run(args)
+    else:
+        if args.host not in ("127.0.0.1", "localhost"):
+            print(f"keybroker: listening on {args.host}; anyone who can reach it can try tokens", file=sys.stderr)
+        audit = open(args.audit, "a") if args.audit else None
+        broker = Broker(load_grants(args.config), _signing_key(), host=args.host, port=args.port, audit=audit)
+        print(f"keybroker: {len(broker.grants)} grant(s) on {broker.url}", file=sys.stderr)
+        try:
+            broker.serve_forever()
+        except KeyboardInterrupt:
+            pass
+        finally:
+            broker.server_close()

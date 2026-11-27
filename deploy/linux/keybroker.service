@@ -5,11 +5,13 @@ Wants=network-online.target
 
 [Service]
 User=keybroker
-ExecStart=/opt/keybroker/bin/keybroker serve --config /etc/keybroker/grants.toml --audit /var/log/keybroker/audit.jsonl
+ExecStart=/opt/keybroker/bin/keybroker serve --config %d/grants.toml --audit /var/log/keybroker/audit.jsonl
 # Keys stay root-owned in /etc/keybroker; systemd hands copies to this service only.
+LoadCredential=grants.toml:/etc/keybroker/grants.toml
 LoadCredential=signing-key:/etc/keybroker/signing-key
 LoadCredential=anthropic:/etc/keybroker/anthropic
 Environment=KEYBROKER_SIGNING_KEY_FILE=%d/signing-key
+Environment=KEYBROKER_SECRETS=%d
 LogsDirectory=keybroker
 Restart=on-failure
 NoNewPrivileges=yes

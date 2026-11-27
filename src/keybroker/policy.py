@@ -6,6 +6,9 @@ import urllib.parse
 from dataclasses import dataclass, field
 
 LOOPBACK = {"127.0.0.1", "localhost", "::1"}
+# Path characters forwarded verbatim; everything else is re-encoded so upstream sees exactly what was checked.
+SAFE_PATH = "/-._~!$&'()*+,="
+METHOD_OVERRIDE_PARAMS = {"_method", "x-http-method-override", "x-method-override"}
 
 
 class Denied(Exception):
@@ -26,6 +29,8 @@ class Grant:
     template: str = "Bearer {secret}"
     methods: tuple[str, ...] = ("GET",)
     paths: tuple[str, ...] = ("/*",)
+    max_ttl: int = 8 * 3600
+    env: tuple[tuple[str, str], ...] = ()
 
     def __post_init__(self):
         up = urllib.parse.urlsplit(self.upstream)
@@ -35,6 +40,7 @@ class Grant:
             raise ValueError(f"grant {self.name}: plain http is only allowed for localhost")
         if len(self.secret) < 8:
             raise ValueError(f"grant {self.name}: secret is shorter than 8 characters")
+        check_template(self.name, self.template)
 
     @property
     def auth_value(self) -> str:
@@ -50,8 +56,17 @@ class Grant:
         return forward
 
 
+def check_template(name: str, template: str) -> None:
+    if "{secret}" not in template:
+        raise ValueError(f"grant {name}: template must contain {{secret}}")
+    try:
+        template.format(secret="x")
+    except (KeyError, IndexError, ValueError):
+        raise ValueError(f"grant {name}: template may only use {{secret}}")
+
+
 def clean_path(raw: str) -> tuple[str, str]:
-    """Decode once, refuse anything that could change the target, return (decoded, raw)."""
+    """Decode once, refuse anything that could change the target, return (decoded, path to forward)."""
     path, sep, query = raw.partition("?")
     decoded = urllib.parse.unquote(path)
     if urllib.parse.unquote(decoded) != decoded:
@@ -59,20 +74,27 @@ def clean_path(raw: str) -> tuple[str, str]:
     if (
         not decoded.startswith("/")
         or "//" in decoded
-        or any(c in decoded for c in "\\@:")
-        or any(ord(c) < 0x20 or c == "\x7f" for c in decoded)
+        or any(c in decoded for c in "\\@:;")
+        or any(not (0x20 <= ord(c) < 0x7F) for c in decoded)
     ):
         raise Denied(400, "suspicious path")
-    if any(seg in (".", "..") for seg in decoded.split("/")):
+    if any(seg.startswith("..") or seg == "." for seg in decoded.split("/")):
         raise Denied(400, "path traversal")
-    return decoded, path + sep + query
+    if any(k.lower() in METHOD_OVERRIDE_PARAMS for k, _ in urllib.parse.parse_qsl(query, keep_blank_values=True)):
+        raise Denied(400, "method override parameter")
+    return decoded, urllib.parse.quote(decoded, safe=SAFE_PATH) + sep + query
 
 
-def load_grants(path: str, env=os.environ) -> dict[str, Grant]:
+def read_grant_table(path: str) -> dict:
+    """The raw [grants.*] tables, without resolving any secret."""
     with open(path, "rb") as f:
         raw = tomllib.load(f).get("grants", {})
     if not raw:
         raise ValueError(f"{path}: no [grants.<name>] tables")
+    return raw
+
+
+def load_grants(path: str, env=os.environ) -> dict[str, Grant]:
     return {
         name: Grant(
             name=name,
@@ -82,14 +104,18 @@ def load_grants(path: str, env=os.environ) -> dict[str, Grant]:
             template=cfg.get("template", "Bearer {secret}"),
             methods=tuple(m.upper() for m in cfg.get("methods", ["GET"])),
             paths=tuple(cfg.get("paths", ["/*"])),
+            max_ttl=int(cfg.get("max_ttl", 8 * 3600)),
+            env=tuple(cfg.get("env", {}).items()),
         )
-        for name, cfg in raw.items()
+        for name, cfg in read_grant_table(path).items()
     }
 
 
 def _resolve_secret(name: str, cfg: dict, env) -> str:
     if "secret_env" in cfg:
-        return env.get(cfg["secret_env"], "")
+        if cfg["secret_env"] not in env:
+            raise ValueError(f"grant {name}: env var {cfg['secret_env']} is not set")
+        return env[cfg["secret_env"]].strip()
     if "secret_file" in cfg:
         with open(os.path.expandvars(cfg["secret_file"])) as f:
             return f.read().strip()

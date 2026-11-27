@@ -26,8 +26,13 @@ def _sign(key: bytes, body: str) -> str:
 
 
 def issue(key: bytes, grant: str, ttl: int, max_requests: int | None = None, now: float | None = None) -> str:
-    claims = {"jti": secrets.token_hex(8), "grant": grant, "exp": int((now or time.time()) + ttl)}
-    if max_requests:
+    if ttl < 1:
+        raise ValueError("ttl must be at least 1 second")
+    if max_requests is not None and max_requests < 1:
+        raise ValueError("max_requests must be at least 1")
+    iat = int(now or time.time())
+    claims = {"jti": secrets.token_hex(8), "grant": grant, "iat": iat, "exp": iat + ttl}
+    if max_requests is not None:
         claims["max"] = max_requests
     body = _b64(json.dumps(claims, separators=(",", ":")).encode())
     return f"{PREFIX}.{body}.{_sign(key, body)}"

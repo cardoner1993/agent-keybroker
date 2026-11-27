@@ -19,6 +19,8 @@
     <dict>
         <key>KEYBROKER_SIGNING_KEY_FILE</key>
         <string>/opt/keybroker/etc/signing-key</string>
+        <key>KEYBROKER_SECRETS</key>
+        <string>/opt/keybroker/etc</string>
     </dict>
     <key>RunAtLoad</key>
     <true/>

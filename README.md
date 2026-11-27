@@ -93,81 +93,97 @@ template = "Bearer {secret}"           # default
 
 ## Deploy as a service (separate OS user)
 
-The point of a separate user: your agents run as you, the broker runs as a user whose files you can't read without `sudo`/admin. Agents only ever get a URL and a token. If your own user has passwordless `sudo`, an agent with a shell has it too, and this boundary is gone.
+The point of a separate user: your agents run as you, the broker runs as a user whose files you can't read without `sudo` or admin rights. Agents only ever get a URL and a token. If your own user has passwordless `sudo`, an agent with a shell has it too, and this boundary is gone.
 
-Secrets go in files only the service can read (`secret_file`, which expands `$VARS`). These recipes are reviewed but not yet run end to end on every OS. CI runs the tests and the demo on Linux, macOS and Windows.
+Secrets go in files only the service can read. `deploy/grants.toml` has one grant (Anthropic) whose key is read from `$KEYBROKER_SECRETS/anthropic`; add a grant only once its secret file exists, because the broker refuses to start with a missing secret. Python 3.11+ is required.
+
+These recipes are reviewed but not yet run end to end on every OS. CI runs the tests and the demo on Linux, macOS and Windows.
 
 ### macOS (launchd)
 
 ```bash
+brew install python@3.12                                           # /usr/bin/python3 is too old
 sudo sysadminctl -addUser _keybroker -roleAccount -UID 399        # hidden service user, no login
-sudo python3 -m venv /opt/keybroker
+sudo /opt/homebrew/bin/python3.12 -m venv /opt/keybroker
 sudo /opt/keybroker/bin/pip install git+https://github.com/cardoner1993/agent-keybroker
 sudo mkdir -p /opt/keybroker/etc /opt/keybroker/var
 sudo sh -c '/opt/keybroker/bin/keybroker keygen > /opt/keybroker/etc/signing-key'
 sudo sh -c 'read -rs K && printf %s "$K" > /opt/keybroker/etc/anthropic'   # paste the key, Enter
-sudo cp examples/grants.toml /opt/keybroker/etc/   # then set: secret_file = "/opt/keybroker/etc/anthropic"
+sudo cp deploy/grants.toml /opt/keybroker/etc/
 sudo chown -R _keybroker /opt/keybroker/etc /opt/keybroker/var && sudo chmod 700 /opt/keybroker/etc
 sudo cp deploy/macos/io.github.cardoner1993.keybroker.plist /Library/LaunchDaemons/
 sudo launchctl bootstrap system /Library/LaunchDaemons/io.github.cardoner1993.keybroker.plist
-
-# issue a token for an agent (needs sudo, the agent can't do this)
-sudo -u _keybroker env KEYBROKER_SIGNING_KEY_FILE=/opt/keybroker/etc/signing-key \
-  /opt/keybroker/bin/keybroker issue anthropic --ttl 28800
 ```
 
-A background service has no unlocked login Keychain, so use `secret_file` here rather than the Keychain `secret_cmd`.
+A background service has no unlocked login Keychain, so the key lives in a file only `_keybroker` can read.
+
+Turn on Touch ID for `sudo`, so approving a token needs your finger, which an agent can't fake:
+
+```bash
+sed 's/^#auth/auth/' /etc/pam.d/sudo_local.template | sudo tee /etc/pam.d/sudo_local
+```
 
 ### Linux (systemd)
 
 ```bash
 sudo useradd --system --no-create-home --shell /usr/sbin/nologin keybroker
-sudo python3 -m venv /opt/keybroker
+sudo python3.12 -m venv /opt/keybroker                              # any Python 3.11+
 sudo /opt/keybroker/bin/pip install git+https://github.com/cardoner1993/agent-keybroker
 sudo install -d -m 700 /etc/keybroker
 sudo sh -c '/opt/keybroker/bin/keybroker keygen > /etc/keybroker/signing-key'
 sudo sh -c 'read -rs K && printf %s "$K" > /etc/keybroker/anthropic'
-sudo cp examples/grants.toml /etc/keybroker/        # then set: secret_file = "$CREDENTIALS_DIRECTORY/anthropic"
+sudo cp deploy/grants.toml /etc/keybroker/
 sudo cp deploy/linux/keybroker.service /etc/systemd/system/
 sudo systemctl enable --now keybroker
-
-sudo env KEYBROKER_SIGNING_KEY_FILE=/etc/keybroker/signing-key /opt/keybroker/bin/keybroker issue anthropic --ttl 28800
 ```
 
-The files stay root-only. `LoadCredential=` gives the service its own copy, and the unit adds `ProtectHome`, `ProtectSystem=strict` and `NoNewPrivileges`.
+Everything in `/etc/keybroker` stays root-only. `LoadCredential=` hands the service its own copies, and the unit adds `ProtectHome`, `ProtectSystem=strict` and `NoNewPrivileges`. `keybroker run` asks `sudo` for root to sign tokens.
 
 ### Windows (scheduled task as a local user)
 
-In an elevated PowerShell (7.1+ for `-MaskInput`):
+In an elevated PowerShell 7.1+. The venv goes under `C:\Program Files`, where normal users can't change the code the service runs.
 
 ```powershell
 $pw = Read-Host -AsSecureString "Password for the keybroker account"
 New-LocalUser keybroker -Password $pw -PasswordNeverExpires
-py -m venv C:\keybroker
-C:\keybroker\Scripts\pip install git+https://github.com/cardoner1993/agent-keybroker
+py -3.12 -m venv "C:\Program Files\keybroker"
+& "C:\Program Files\keybroker\Scripts\pip" install git+https://github.com/cardoner1993/agent-keybroker
 New-Item -ItemType Directory C:\ProgramData\keybroker, C:\ProgramData\keybroker-logs
-C:\keybroker\Scripts\keybroker keygen | Set-Content -NoNewline C:\ProgramData\keybroker\signing-key
+& "C:\Program Files\keybroker\Scripts\keybroker" keygen | Set-Content -NoNewline C:\ProgramData\keybroker\signing-key
 Read-Host -MaskInput "API key" | Set-Content -NoNewline C:\ProgramData\keybroker\anthropic
-Copy-Item examples\grants.toml C:\ProgramData\keybroker\   # then set: secret_file = 'C:\ProgramData\keybroker\anthropic'
+Copy-Item deploy\grants.toml C:\ProgramData\keybroker\
 icacls C:\ProgramData\keybroker /inheritance:r /grant:r "keybroker:(OI)(CI)R" "Administrators:(OI)(CI)F" "SYSTEM:(OI)(CI)F"
-icacls C:\ProgramData\keybroker-logs /grant "keybroker:(OI)(CI)M"
+icacls C:\ProgramData\keybroker-logs /inheritance:r /grant:r "keybroker:(OI)(CI)M" "Administrators:(OI)(CI)F" "SYSTEM:(OI)(CI)F"
 [Environment]::SetEnvironmentVariable("KEYBROKER_SIGNING_KEY_FILE", "C:\ProgramData\keybroker\signing-key", "Machine")
+[Environment]::SetEnvironmentVariable("KEYBROKER_SECRETS", "C:\ProgramData\keybroker", "Machine")
 
-$action = New-ScheduledTaskAction -Execute C:\keybroker\Scripts\keybroker.exe `
+$action = New-ScheduledTaskAction -Execute "C:\Program Files\keybroker\Scripts\keybroker.exe" `
   -Argument 'serve --config C:\ProgramData\keybroker\grants.toml --audit C:\ProgramData\keybroker-logs\audit.jsonl'
-Register-ScheduledTask keybroker -Action $action -Trigger (New-ScheduledTaskTrigger -AtStartup) `
+$settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit 0 -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries `
+  -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1)
+Register-ScheduledTask keybroker -Action $action -Settings $settings -Trigger (New-ScheduledTaskTrigger -AtStartup) `
   -User keybroker -Password ([Net.NetworkCredential]::new("", $pw).Password)
 ```
 
-Issue tokens from an elevated shell: `C:\keybroker\Scripts\keybroker issue anthropic --ttl 28800`. Only administrators and the `keybroker` account can read `C:\ProgramData\keybroker`.
+`keybroker run` needs `sudo`, so on Windows issue tokens from an elevated shell (UAC is the approval step): `keybroker issue anthropic --ttl 8h --config C:\ProgramData\keybroker\grants.toml --env`.
+
+## Start an agent with a token (`keybroker run`)
+
+```bash
+keybroker run --grant anthropic --ttl 8h -- claude
+```
+
+1. Prints which grant and TTL it is asking for, and the command it will start.
+2. Runs `sudo -k -u _keybroker keybroker issue ... --env`. That is your Touch ID or password prompt. `-k` means no sudo ticket is left behind for the agent to reuse.
+3. Starts the agent with only the env vars from the grant's `env` table, e.g. `ANTHROPIC_BASE_URL` and a `kb1` token in `ANTHROPIC_AUTH_TOKEN`.
+
+The broker refuses any token that lives longer than the grant's `max_ttl`, even one signed by hand. `--same-user` skips `sudo` for trying things out; it gives no isolation.
+
+An agent can check its own token with `GET <url>/.keybroker/whoami` (token required): grant, expiry, requests left. There is no unauthenticated discovery endpoint on purpose, so an injected agent gets no map of your grants. `AGENTS.keybroker.md` is a short instruction block to paste into your agent's instructions.
 
 ## Use cases
 
-- **Coding agents (Claude Code, Codex, Aider, your own).** Point the SDK base URL at the broker and give the agent a broker token instead of the key. Example for an Anthropic-compatible client (not yet tested end to end with a real client):
-  ```bash
-  export ANTHROPIC_BASE_URL=http://127.0.0.1:8787/anthropic
-  export ANTHROPIC_AUTH_TOKEN=kb1....   # issued on the broker side, e.g. --ttl 28800
-  ```
+- **Coding agents (Claude Code, Codex, Aider, your own).** `keybroker run --grant anthropic -- claude` starts the agent with `ANTHROPIC_BASE_URL` pointing at the broker and a broker token in `ANTHROPIC_AUTH_TOKEN`. Not yet tested end to end with Claude Code; it may call paths outside the example allowlist, which show up as `denied` in the audit log.
   Streaming (SSE) is relayed chunk by chunk, with the redaction still applied (covered by a test with a local SSE server).
   **Requirement:** a coding agent that can run shell commands must not be able to read the broker's secret store or signing key. If the agent runs as your user and the key sits in your login Keychain or in your shell env, the agent can read it directly and the broker adds little. Run the broker as a separate OS user or in a container, or run the agent in a sandbox without access to them.
 - **Tool-using agents that call SaaS APIs.** Give the GitHub tool a read-only grant for one owner, not your full PAT.
@@ -176,22 +192,23 @@ Issue tokens from an elevated shell: `C:\keybroker\Scripts\keybroker issue anthr
 
 ## What it checks, in order
 
-1. The grant exists (`/<grant>/...`).
-2. Broker token: HMAC-SHA256 signature (constant-time compare), not expired, issued for this grant.
-3. Method is allowed.
-4. Path: decoded once. It rejects double encoding, `..` and `.` segments, `//`, `\`, `@`, `:` and control characters, then matches the allowlist.
-5. Request budget (`--max-requests`), counted per token, thread-safe.
-6. Forwarding: drops the agent's `Authorization`, `Cookie`, `Host`, hop-by-hop headers and any header with the grant's name, then adds the real key. It only ever connects to the grant's upstream and never follows redirects. Plain `http` upstreams are refused unless they are localhost.
-7. Response: the key is replaced with `[REDACTED]` in headers and body, including when it is split across stream chunks. It asks the upstream for an uncompressed response so the scrub can see the bytes.
-8. Audit: one JSON line per request (time, grant, token id, method, path, status, ms), scrubbed of every key.
+1. `Host` header is the broker's own loopback address (blocks DNS-rebinding web pages), at most 64 connections at once.
+2. The grant exists (`/<grant>/...`).
+3. Broker token: HMAC-SHA256 signature (constant-time compare), not expired, issued for this grant, lifetime within the grant's `max_ttl`.
+4. Method is allowed. Method-override headers and `_method`-style query parameters are dropped or refused.
+5. Path: decoded once. It rejects double encoding, segments starting with `..`, `.` segments, `//`, `\`, `@`, `:`, `;`, and anything outside printable ASCII, then matches the allowlist. The path sent upstream is re-encoded from the checked one.
+6. Body: strict `Content-Length` (digits only, body must be complete), no chunked uploads, 50 MB cap. Request budget (`--max-requests`), counted per token, thread-safe.
+7. Forwarding: drops the agent's `Authorization`, `Cookie`, `Host`, `Range`, hop-by-hop headers and any header with the grant's name, then adds the real key. It only ever connects to the grant's upstream and never follows redirects. Plain `http` upstreams are refused unless they are localhost.
+8. Response: the key is replaced with `[REDACTED]` in headers and body, including when it is split across stream chunks (only bytes that could start a key are held back). Compressed responses are refused, since the scrub could not see inside them. If the upstream dies or the response is cut at the cap, the client gets a broken chunked stream, not a short 200.
+9. Audit: one JSON line per request (time, grant, method, path, status, ms, and the token id once the token is checked), scrubbed of every key, also on internal errors.
 
 ## Limits (read these)
 
 - **The broker protects the key. It does not make a hijacked agent harmless.** An injected agent can still do anything its grant allows, until the token expires or its budget runs out. That is why grants should be narrow and tokens short. This is the confused-deputy problem, and no proxy solves it alone.
-- Redaction catches the key's exact bytes. It does not catch an upstream that returns the key base64-encoded, hashed, or compressed despite the `identity` request.
-- Tokens can't be revoked one by one yet. Rotate `KEYBROKER_SIGNING_KEY` to revoke all of them. Request budgets live in memory and reset when the broker restarts.
+- Tokens can't be revoked one by one yet. Rotate the signing key to revoke all of them. Request budgets live in memory and reset when the broker restarts.
+- An injected agent can run `keybroker run` itself and hope you approve a Touch ID prompt you didn't start. The launcher prints what is being asked for; read it. Agent instructions (`AGENTS.keybroker.md`) help but are not a control.
 - **The isolation is only as good as the boundary between agent and broker.** Anyone who can read `KEYBROKER_SIGNING_KEY` can mint tokens. Anything running as the broker's OS user can read the keys from wherever the broker reads them (env, Keychain, 1Password session) or from its memory. For an agent with shell access, run the broker as a different user or in a container.
-- Chunked request bodies are refused (411). Responses are capped at 50 MB.
+- Redaction matches exact bytes: a key returned base64-encoded or hashed is not caught.
 - `:` in a path is refused, which blocks APIs that use it (for example Gemini's `models/x:generateContent`).
 - Each request opens a new upstream connection (and TLS handshake). Fine for agents, not tuned for high throughput.
 - Not audited by a third party. Treat it as a well-tested starting point.
@@ -199,7 +216,7 @@ Issue tokens from an elevated shell: `C:\keybroker\Scripts\keybroker issue anthr
 ## Development
 
 ```bash
-uv run pytest           # 31 tests: forged/expired tokens, path tricks, redirects, echo, budget, streaming
+uv run pytest           # 65 tests: forged/expired tokens, max_ttl, path tricks, smuggling, redirects, echo, budget, streaming, launcher
 uv run python demo.py
 ```
 
@@ -210,10 +227,11 @@ src/keybroker/
   policy.py   grants, config loading, path checks
   tokens.py   issue / verify broker tokens
   proxy.py    the HTTP proxy, streaming redaction, audit log
-  cli.py      serve | issue | keygen
+  cli.py      serve | issue | run | keygen
 demo.py       injected-agent demo (also provides the fake servers for tests)
 examples/     grants.toml with Anthropic, GitHub, OpenAI
-deploy/       launchd plist (macOS), systemd unit (Linux)
+deploy/       service grants.toml, launchd plist (macOS), systemd unit (Linux)
+AGENTS.keybroker.md  instructions to paste into an agent
 ```
 
 ## License

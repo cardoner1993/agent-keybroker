@@ -1,0 +1,13 @@
+# Service config used by the deploy recipes. Only grants whose secret file exists belong here:
+# the broker refuses to start if any grant's secret is missing.
+# KEYBROKER_SECRETS is set by the service (launchd plist, systemd unit, Windows machine env).
+
+[grants.anthropic]
+upstream = "https://api.anthropic.com"
+secret_file = "$KEYBROKER_SECRETS/anthropic"
+header = "x-api-key"
+template = "{secret}"
+methods = ["POST", "GET"]
+paths = ["/v1/messages*", "/v1/models*"]
+max_ttl = 28800
+env = { ANTHROPIC_BASE_URL = "{url}", ANTHROPIC_AUTH_TOKEN = "{token}" }
