@@ -1,0 +1,29 @@
+# keybroker serve --config examples/grants.toml
+#
+# Each [grants.<name>] is reachable at http://127.0.0.1:8787/<name>/...
+# Secrets come from an env var (secret_env) or a command (secret_cmd), never from this file.
+
+# Anthropic API for a coding agent. Store the key once in the macOS Keychain:
+#   security add-generic-password -s keybroker-anthropic -a "$USER" -w
+[grants.anthropic]
+upstream = "https://api.anthropic.com"
+secret_cmd = ["security", "find-generic-password", "-s", "keybroker-anthropic", "-w"]
+header = "x-api-key"
+template = "{secret}"
+methods = ["POST", "GET"]
+paths = ["/v1/messages*", "/v1/models*"]
+
+# GitHub, read-only, one owner's repos.
+[grants.github-read]
+upstream = "https://api.github.com"
+secret_env = "GITHUB_TOKEN"
+methods = ["GET"]
+paths = ["/repos/your-user/*", "/user"]
+
+# Any OpenAI-compatible API, for example through 1Password:
+#   secret_cmd = ["op", "read", "op://Private/OpenAI/credential"]
+[grants.openai]
+upstream = "https://api.openai.com"
+secret_env = "OPENAI_API_KEY"
+methods = ["POST", "GET"]
+paths = ["/v1/chat/completions", "/v1/responses", "/v1/models*"]
