@@ -1,0 +1,21 @@
+[Unit]
+Description=agent-keybroker: keeps API keys out of agents
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=keybroker
+ExecStart=/opt/keybroker/bin/keybroker serve --config /etc/keybroker/grants.toml --audit /var/log/keybroker/audit.jsonl
+# Keys stay root-owned in /etc/keybroker; systemd hands copies to this service only.
+LoadCredential=signing-key:/etc/keybroker/signing-key
+LoadCredential=anthropic:/etc/keybroker/anthropic
+Environment=KEYBROKER_SIGNING_KEY_FILE=%d/signing-key
+LogsDirectory=keybroker
+Restart=on-failure
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target

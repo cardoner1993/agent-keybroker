@@ -82,7 +82,7 @@ A grant:
 ```toml
 [grants.github-read]
 upstream = "https://api.github.com"
-secret_env = "GITHUB_TOKEN"            # or secret_cmd = ["security", "find-generic-password", "-s", "gh", "-w"]
+secret_env = "GITHUB_TOKEN"            # or secret_file = "/path/key" or secret_cmd = ["op", "read", "op://..."]
 methods = ["GET"]
 paths = ["/repos/your-user/*", "/user"]
 header = "Authorization"               # default
@@ -90,6 +90,76 @@ template = "Bearer {secret}"           # default
 ```
 
 `paths` are shell-style patterns matched against the decoded path, after the traversal checks. `*` also matches `/`.
+
+## Deploy as a service (separate OS user)
+
+The point of a separate user: your agents run as you, the broker runs as a user whose files you can't read without `sudo`/admin. Agents only ever get a URL and a token. If your own user has passwordless `sudo`, an agent with a shell has it too, and this boundary is gone.
+
+Secrets go in files only the service can read (`secret_file`, which expands `$VARS`). These recipes are reviewed but not yet run end to end on every OS. CI runs the tests and the demo on Linux, macOS and Windows.
+
+### macOS (launchd)
+
+```bash
+sudo sysadminctl -addUser _keybroker -roleAccount -UID 399        # hidden service user, no login
+sudo python3 -m venv /opt/keybroker
+sudo /opt/keybroker/bin/pip install git+https://github.com/cardoner1993/agent-keybroker
+sudo mkdir -p /opt/keybroker/etc /opt/keybroker/var
+sudo sh -c '/opt/keybroker/bin/keybroker keygen > /opt/keybroker/etc/signing-key'
+sudo sh -c 'read -rs K && printf %s "$K" > /opt/keybroker/etc/anthropic'   # paste the key, Enter
+sudo cp examples/grants.toml /opt/keybroker/etc/   # then set: secret_file = "/opt/keybroker/etc/anthropic"
+sudo chown -R _keybroker /opt/keybroker/etc /opt/keybroker/var && sudo chmod 700 /opt/keybroker/etc
+sudo cp deploy/macos/io.github.cardoner1993.keybroker.plist /Library/LaunchDaemons/
+sudo launchctl bootstrap system /Library/LaunchDaemons/io.github.cardoner1993.keybroker.plist
+
+# issue a token for an agent (needs sudo, the agent can't do this)
+sudo -u _keybroker env KEYBROKER_SIGNING_KEY_FILE=/opt/keybroker/etc/signing-key \
+  /opt/keybroker/bin/keybroker issue anthropic --ttl 28800
+```
+
+A background service has no unlocked login Keychain, so use `secret_file` here rather than the Keychain `secret_cmd`.
+
+### Linux (systemd)
+
+```bash
+sudo useradd --system --no-create-home --shell /usr/sbin/nologin keybroker
+sudo python3 -m venv /opt/keybroker
+sudo /opt/keybroker/bin/pip install git+https://github.com/cardoner1993/agent-keybroker
+sudo install -d -m 700 /etc/keybroker
+sudo sh -c '/opt/keybroker/bin/keybroker keygen > /etc/keybroker/signing-key'
+sudo sh -c 'read -rs K && printf %s "$K" > /etc/keybroker/anthropic'
+sudo cp examples/grants.toml /etc/keybroker/        # then set: secret_file = "$CREDENTIALS_DIRECTORY/anthropic"
+sudo cp deploy/linux/keybroker.service /etc/systemd/system/
+sudo systemctl enable --now keybroker
+
+sudo env KEYBROKER_SIGNING_KEY_FILE=/etc/keybroker/signing-key /opt/keybroker/bin/keybroker issue anthropic --ttl 28800
+```
+
+The files stay root-only. `LoadCredential=` gives the service its own copy, and the unit adds `ProtectHome`, `ProtectSystem=strict` and `NoNewPrivileges`.
+
+### Windows (scheduled task as a local user)
+
+In an elevated PowerShell (7.1+ for `-MaskInput`):
+
+```powershell
+$pw = Read-Host -AsSecureString "Password for the keybroker account"
+New-LocalUser keybroker -Password $pw -PasswordNeverExpires
+py -m venv C:\keybroker
+C:\keybroker\Scripts\pip install git+https://github.com/cardoner1993/agent-keybroker
+New-Item -ItemType Directory C:\ProgramData\keybroker, C:\ProgramData\keybroker-logs
+C:\keybroker\Scripts\keybroker keygen | Set-Content -NoNewline C:\ProgramData\keybroker\signing-key
+Read-Host -MaskInput "API key" | Set-Content -NoNewline C:\ProgramData\keybroker\anthropic
+Copy-Item examples\grants.toml C:\ProgramData\keybroker\   # then set: secret_file = 'C:\ProgramData\keybroker\anthropic'
+icacls C:\ProgramData\keybroker /inheritance:r /grant:r "keybroker:(OI)(CI)R" "Administrators:(OI)(CI)F" "SYSTEM:(OI)(CI)F"
+icacls C:\ProgramData\keybroker-logs /grant "keybroker:(OI)(CI)M"
+[Environment]::SetEnvironmentVariable("KEYBROKER_SIGNING_KEY_FILE", "C:\ProgramData\keybroker\signing-key", "Machine")
+
+$action = New-ScheduledTaskAction -Execute C:\keybroker\Scripts\keybroker.exe `
+  -Argument 'serve --config C:\ProgramData\keybroker\grants.toml --audit C:\ProgramData\keybroker-logs\audit.jsonl'
+Register-ScheduledTask keybroker -Action $action -Trigger (New-ScheduledTaskTrigger -AtStartup) `
+  -User keybroker -Password ([Net.NetworkCredential]::new("", $pw).Password)
+```
+
+Issue tokens from an elevated shell: `C:\keybroker\Scripts\keybroker issue anthropic --ttl 28800`. Only administrators and the `keybroker` account can read `C:\ProgramData\keybroker`.
 
 ## Use cases
 
@@ -143,6 +213,7 @@ src/keybroker/
   cli.py      serve | issue | keygen
 demo.py       injected-agent demo (also provides the fake servers for tests)
 examples/     grants.toml with Anthropic, GitHub, OpenAI
+deploy/       launchd plist (macOS), systemd unit (Linux)
 ```
 
 ## License

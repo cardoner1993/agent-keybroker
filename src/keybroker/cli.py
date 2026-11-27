@@ -10,8 +10,11 @@ from .proxy import Broker
 
 def _signing_key() -> bytes:
     key = os.environ.get("KEYBROKER_SIGNING_KEY", "")
+    if not key and os.environ.get("KEYBROKER_SIGNING_KEY_FILE"):
+        with open(os.environ["KEYBROKER_SIGNING_KEY_FILE"]) as f:
+            key = f.read().strip()
     if len(key) < 32:
-        sys.exit("keybroker: set KEYBROKER_SIGNING_KEY to 32+ random characters (try: keybroker keygen)")
+        sys.exit("keybroker: set KEYBROKER_SIGNING_KEY or KEYBROKER_SIGNING_KEY_FILE (32+ chars, try: keybroker keygen)")
     return key.encode()
 
 

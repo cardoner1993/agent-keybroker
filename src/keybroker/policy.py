@@ -90,6 +90,9 @@ def load_grants(path: str, env=os.environ) -> dict[str, Grant]:
 def _resolve_secret(name: str, cfg: dict, env) -> str:
     if "secret_env" in cfg:
         return env.get(cfg["secret_env"], "")
+    if "secret_file" in cfg:
+        with open(os.path.expandvars(cfg["secret_file"])) as f:
+            return f.read().strip()
     if "secret_cmd" in cfg:
         return subprocess.run(cfg["secret_cmd"], capture_output=True, text=True, check=True).stdout.strip()
-    raise ValueError(f"grant {name}: set secret_env or secret_cmd")
+    raise ValueError(f"grant {name}: set secret_env, secret_file or secret_cmd")

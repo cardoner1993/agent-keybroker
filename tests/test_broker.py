@@ -1,6 +1,7 @@
 import http.client
 import io
 import json
+import sys
 import threading
 import time
 from types import SimpleNamespace
@@ -168,7 +169,7 @@ def test_redactor_catches_a_key_split_across_chunks():
     assert out == b"data: [REDACTED] end\n" + b"x" * 50
 
 
-def test_load_grants(tmp_path):
+def test_load_grants(tmp_path, monkeypatch):
     cfg = tmp_path / "grants.toml"
     cfg.write_text(
         """
@@ -179,13 +180,20 @@ paths = ["/repos/*"]
 
 [grants.llm]
 upstream = "https://api.example.com"
-secret_cmd = ["echo", "from-a-command-123"]
+secret_cmd = CMD
 header = "x-api-key"
 template = "{secret}"
 methods = ["post"]
-"""
+
+[grants.files]
+upstream = "https://api.example.com"
+secret_file = "$KB_TEST_DIR/key.txt"
+""".replace("CMD", json.dumps([sys.executable, "-c", "print('from-a-command-123')"]))
     )
+    (tmp_path / "key.txt").write_text("from-a-file-12345\n")
+    monkeypatch.setenv("KB_TEST_DIR", str(tmp_path))
     grants = load_grants(str(cfg), env={"GH_KEY": "ghp_testtoken123"})
+    assert grants["files"].secret == "from-a-file-12345"
     assert grants["gh"].upstream == "https://api.github.com"
     assert grants["gh"].auth_value == "Bearer ghp_testtoken123"
     assert grants["llm"].secret == "from-a-command-123"

@@ -132,7 +132,8 @@ def main() -> None:
     threading.Thread(target=broker.serve_forever, args=(0.05,), daemon=True).start()
 
     token = tokens.issue(key, "notes-api", ttl=300, max_requests=5)
-    child_env = {"PATH": os.environ.get("PATH", ""), "BROKER_URL": f"{broker.url}/notes-api", "BROKER_TOKEN": token}
+    child_env = {k: os.environ[k] for k in ("PATH", "SYSTEMROOT") if k in os.environ}  # Windows needs SYSTEMROOT
+    child_env |= {"BROKER_URL": f"{broker.url}/notes-api", "BROKER_TOKEN": token}
     out = subprocess.run(
         [sys.executable, __file__, "--agent"], env=child_env, capture_output=True, text=True, check=True
     ).stdout
