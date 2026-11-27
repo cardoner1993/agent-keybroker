@@ -183,7 +183,7 @@ An agent can check its own token with `GET <url>/.keybroker/whoami` (token requi
 
 ## Use cases
 
-- **Coding agents (Claude Code, Codex, Aider, your own).** `keybroker run --grant anthropic -- claude` starts the agent with `ANTHROPIC_BASE_URL` pointing at the broker and a broker token in `ANTHROPIC_AUTH_TOKEN`. Not yet tested end to end with Claude Code; it may call paths outside the example allowlist, which show up as `denied` in the audit log.
+- **Coding agents (Claude Code, Codex, Aider, your own).** `keybroker run --grant anthropic -- claude` starts the agent with `ANTHROPIC_BASE_URL` pointing at the broker and a broker token in `ANTHROPIC_AUTH_TOKEN`. Tested with Claude Code (broker as the same user, macOS): streamed answers and tool use work, only `POST /v1/messages` is needed, the agent's shell sees the `kb1` token and no key, and an expired token ends the session with a clean 401 (the broker sends `x-should-retry: false` so the SDK does not retry). Claude Code warns that claude.ai connectors are off while an API auth source is set.
   Streaming (SSE) is relayed chunk by chunk, with the redaction still applied (covered by a test with a local SSE server).
   **Requirement:** a coding agent that can run shell commands must not be able to read the broker's secret store or signing key. If the agent runs as your user and the key sits in your login Keychain or in your shell env, the agent can read it directly and the broker adds little. Run the broker as a separate OS user or in a container, or run the agent in a sandbox without access to them.
 - **Tool-using agents that call SaaS APIs.** Give the GitHub tool a read-only grant for one owner, not your full PAT.

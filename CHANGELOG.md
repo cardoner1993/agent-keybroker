@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.1 (27/11/2026)
+- Denials (4xx) send `x-should-retry: false`, so SDK clients such as Claude Code stop instead of retrying an expired token for minutes.
+- Tested end to end with Claude Code through the broker.
+
 ## 0.2.0 (27/11/2026)
 - `keybroker run`: asks for a token through `sudo -k` (Touch ID on macOS) and starts the agent with only a URL and a token.
 - Per-grant `max_ttl`, enforced when a token is verified (tokens now carry `iat`).

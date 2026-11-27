@@ -1,6 +1,6 @@
 [project]
 name = "agent-keybroker"
-version = "0.2.0"
+version = "0.2.1"
 description = "Keep API keys out of your AI agents: a local proxy that injects them on the way out."
 readme = "README.md"
 requires-python = ">=3.11"

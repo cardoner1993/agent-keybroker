@@ -289,3 +289,10 @@ def test_run_does_not_start_the_agent_when_the_token_request_fails(tmp_path):
     )  # fmt: skip
     assert result.returncode != 0
     assert not marker.exists()
+
+
+def test_denials_tell_sdks_not_to_retry(env):
+    conn = http.client.HTTPConnection("127.0.0.1", env.port, timeout=10)
+    conn.request("GET", "/notes/notes/1", headers={"Authorization": f"Bearer {tokens.issue(KEY, 'notes', 1, now=time.time() - 100)}"})
+    resp = conn.getresponse()
+    assert (resp.status, resp.getheader("x-should-retry")) == (401, "false")
