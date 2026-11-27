@@ -1,0 +1,14 @@
+# Changelog
+
+## 0.2.0 (27/11/2026)
+- `keybroker run`: asks for a token through `sudo -k` (Touch ID on macOS) and starts the agent with only a URL and a token.
+- Per-grant `max_ttl`, enforced when a token is verified (tokens now carry `iat`).
+- `issue --config --env` prints the agent's env from the grant's `env` table.
+- `GET /<grant>/.keybroker/whoami` (token required). No unauthenticated discovery endpoint.
+- `Host` header check against DNS rebinding, 64-connection cap.
+- Security review fixes: strict `Content-Length`, `..;`/overlong/`;` paths refused and the checked path re-encoded, method-override headers and params, `Range` dropped, gzip responses refused, longest-first redaction, broken streams visible to the client, audit record on every error.
+- `secret_file` and `KEYBROKER_SIGNING_KEY_FILE`. Service recipes for macOS, Linux, Windows. CI on all three.
+- `AGENTS.keybroker.md`: instructions to paste into an agent (advisory).
+
+## 0.1.0 (27/11/2026)
+- Proxy with HMAC broker tokens, method and path allowlists, request budget, streaming redaction, audit log. Injected-agent demo.
