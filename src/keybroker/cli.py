@@ -77,6 +77,8 @@ def cmd_run(args) -> None:
         sys.exit(f"keybroker run: token request failed (exit {result.returncode}), not starting {command[0]}")
     env = dict(os.environ)
     env.update(line.split("=", 1) for line in result.stdout.splitlines() if "=" in line)
+    if os.name == "nt":  # Windows has no real exec: run the agent as a child and pass its exit code on
+        sys.exit(subprocess.call(command, env=env))
     os.execvpe(command[0], command, env)
 
 
