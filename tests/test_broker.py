@@ -130,6 +130,9 @@ def test_request_budget(env):
 def test_audit_log_never_contains_the_key(env):
     call(env, "/notes/1")
     call(env, "/admin", method="DELETE")
+    deadline = time.time() + 2  # the record is written after the response is sent
+    while len(env.audit.getvalue().splitlines()) < 2 and time.time() < deadline:
+        time.sleep(0.01)
     records = [json.loads(line) for line in env.audit.getvalue().splitlines()]
     assert [r["status"] for r in records] == [200, 403]
     assert all("jti" in r for r in records)
