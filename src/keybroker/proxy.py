@@ -220,7 +220,7 @@ class Handler(BaseHTTPRequestHandler):
                 conn.request(self.command, up.path + path, body=body, headers=headers)
                 resp = conn.getresponse()
             except (OSError, http.client.HTTPException, ValueError):
-                raise Denied(502, "upstream unavailable")
+                raise Denied(502, "upstream unavailable") from None
             if resp.getheader("Content-Encoding", "identity").lower() != "identity":
                 raise Denied(502, "upstream sent a compressed response; refusing because redaction cannot see it")
             self._relay(resp, record)

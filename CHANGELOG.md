@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+- macOS launchd plist sets `SSL_CERT_FILE=/etc/ssl/cert.pem`. With the python.org Python every upstream call failed with 502.
+- CI: ruff lint job, coverage uploaded to Codecov, CodeQL and OpenSSF Scorecard workflows, Dependabot for Actions and uv.
+- `SECURITY.md` with private vulnerability reporting.
+
 ## 0.2.2 (27/11/2026)
 - `deploy/macos/install.sh`: one-command macOS service install (hidden user via `dscl` with a free uid/gid, Touch ID for sudo, launchd). Replaces the `sysadminctl` recipe, which did not create the user.
 - macOS isolation tested end to end with Claude Code: Touch ID approval, agent works, agent cannot read the key, use sudo or mint tokens.
