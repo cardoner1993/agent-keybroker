@@ -49,6 +49,9 @@ def verify(key: bytes, token: str, now: float | None = None) -> dict:
         claims = json.loads(_unb64(body))
     except (ValueError, binascii.Error):
         raise Denied(401, "malformed token") from None
-    if claims["exp"] < (now or time.time()):
+    now = now or time.time()
+    if claims["exp"] < now:
         raise Denied(401, "token expired")
+    if claims.get("iat", 0) > now + 60:
+        raise Denied(401, "token issued in the future")
     return claims

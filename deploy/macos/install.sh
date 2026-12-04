@@ -1,19 +1,32 @@
 #!/bin/bash
 # Install keybroker as a launchd service running as the hidden user _keybroker.
-# Run from the repo root: sudo bash deploy/macos/install.sh
-# Safe to re-run: every step is skipped when already done.
+# Run it from a root-owned clone, never from a checkout an agent can write (see README):
+#   D=$(sudo mktemp -d) && sudo git clone -q --depth 1 --branch v0.2.3 https://github.com/cardoner1993/agent-keybroker "$D" && sudo bash "$D/deploy/macos/install.sh"
+# Safe to re-run: it reinstalls the code from the clone and restarts the service, the keys are kept.
 set -euo pipefail
 
 [[ $EUID -eq 0 ]] || { echo "run with sudo"; exit 1; }
 cd "$(dirname "$0")/../.."
+
+writable_by_others() { find "$@" \( ! -user root -o -perm -g+w -o -perm -o+w \) ! -type l -print -quit; }
+if [[ -n "$(writable_by_others .)" ]]; then
+  echo "this checkout can be changed by a non-root user, so an agent could have edited what runs as root."
+  echo "install from a root-owned clone instead (see README)"
+  exit 1
+fi
 
 USER_NAME=_keybroker
 ID=309  # must be free for both users and groups (399 is com.apple.access_ssh)
 ROOT=/opt/keybroker
 PLIST=/Library/LaunchDaemons/io.github.cardoner1993.keybroker.plist
 
-PY=$(ls /opt/homebrew/bin/python3.1[1-9] /usr/local/bin/python3.1[1-9] 2>/dev/null | tail -1 || true)
-[[ -n "$PY" ]] || { echo "need Python 3.11+ (brew install python@3.13)"; exit 1; }
+# The service gets its own Python: Homebrew and python.org installs are writable by admin users.
+PBS=20261201
+case $(uname -m) in
+  arm64) PY_ARCH=aarch64 PY_SHA=2b0c3a141c5af9ea19383ecfc42fd52158e9ef74cfdaf5a18050534436bf27b1 ;;
+  x86_64) PY_ARCH=x86_64 PY_SHA=2ed9f2af4634f6bf424ef4b0f931a8df5fca11c5f2bf102f1663b7c10dc5b423 ;;
+  *) echo "unsupported CPU $(uname -m)"; exit 1 ;;
+esac
 
 if [[ -z "$(dscl . -read /Groups/$USER_NAME PrimaryGroupID 2>/dev/null)" ]]; then
   dscl . -create /Groups/$USER_NAME PrimaryGroupID $ID
@@ -27,9 +40,26 @@ if ! id "$USER_NAME" >/dev/null 2>&1; then
   dscl . -create /Users/$USER_NAME Password '*'
 fi
 
-if [[ ! -x $ROOT/bin/keybroker ]]; then
-  "$PY" -m venv $ROOT
-  $ROOT/bin/pip install -q git+https://github.com/cardoner1993/agent-keybroker
+mkdir -p $ROOT
+chown root:wheel $ROOT
+if [[ ! -x $ROOT/python/bin/python3 ]]; then
+  echo "installing Python 3.13 into $ROOT/python"
+  TMP=$(mktemp -d)
+  curl -fsSL -o "$TMP/py.tgz" "https://github.com/astral-sh/python-build-standalone/releases/download/$PBS/cpython-3.13.18%2B$PBS-$PY_ARCH-apple-darwin-install_only.tar.gz"
+  echo "$PY_SHA  $TMP/py.tgz" | shasum -a 256 -c - >/dev/null
+  tar -xzf "$TMP/py.tgz" -C $ROOT
+  rm -rf "$TMP"
+fi
+chown -R root:wheel $ROOT/python
+chmod -R go-w $ROOT/python
+if ! grep -qx "home = $ROOT/python/bin" $ROOT/pyvenv.cfg 2>/dev/null; then
+  rm -rf $ROOT/bin $ROOT/lib $ROOT/include $ROOT/pyvenv.cfg
+  $ROOT/python/bin/python3 -m venv $ROOT
+fi
+$ROOT/bin/pip install -q --force-reinstall .
+if [[ -n "$(writable_by_others $ROOT/python $ROOT/bin $ROOT/lib)" ]]; then
+  echo "the service's code can be changed by a non-root user: $(writable_by_others $ROOT/python $ROOT/bin $ROOT/lib)"
+  exit 1
 fi
 
 mkdir -p $ROOT/etc $ROOT/var

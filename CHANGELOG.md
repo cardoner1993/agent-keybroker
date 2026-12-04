@@ -1,6 +1,11 @@
 # Changelog
 
-## Unreleased
+## 0.2.3 (04/12/2026)
+Security fixes from an audit:
+- macOS: the service ran on a Homebrew or python.org Python, whose standard library admin users (so an agent running as you) can change. `install.sh` now installs its own Python 3.13 into `/opt/keybroker/python` (pinned SHA-256), checks that nothing the service runs is writable by a non-root user, and rebuilds an existing install.
+- Install from a root-owned clone at a release tag. `install.sh` refuses to run from a checkout a non-root user can write, and installs keybroker from that clone instead of GitHub HEAD. The Linux and Windows recipes pin the tag too.
+- Tokens with `iat` in the future are refused. Before, a hand-signed token could set `iat` ahead to stretch its lifetime past `max_ttl`.
+- README: approving a Touch ID prompt you didn't start gives away the key; any local process can fill the 64 connection slots.
 - macOS launchd plist sets `SSL_CERT_FILE=/etc/ssl/cert.pem`. With the python.org Python every upstream call failed with 502.
 - CI: ruff lint job, coverage uploaded to Codecov, CodeQL and OpenSSF Scorecard workflows, Dependabot for Actions and uv.
 - `SECURITY.md` with private vulnerability reporting.
