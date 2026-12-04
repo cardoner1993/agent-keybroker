@@ -108,6 +108,11 @@ def test_token_longer_than_max_ttl_is_refused_even_if_signed(env):
     assert request(env.port, "/notes/notes/1", token=tokens.issue(KEY, "notes", 600))[0] == 200
 
 
+def test_token_issued_in_the_future_cannot_stretch_max_ttl(env):
+    year_ahead = tokens.issue(KEY, "notes", 600, now=time.time() + 365 * 24 * 3600)
+    assert request(env.port, "/notes/notes/1", token=year_ahead)[0] == 401
+
+
 def test_token_without_iat_is_refused(env):
     body = tokens._b64(json.dumps({"jti": "x", "grant": "notes", "exp": int(time.time()) + 60}).encode())
     assert request(env.port, "/notes/notes/1", token=f"kb1.{body}.{tokens._sign(KEY, body)}")[0] == 401

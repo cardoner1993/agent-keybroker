@@ -108,15 +108,19 @@ The macOS recipe is tested end to end. The Linux and Windows recipes are reviewe
 ### macOS (launchd), tested
 
 ```bash
-brew install python@3.13                       # /usr/bin/python3 is too old
-sudo bash deploy/macos/install.sh              # asks for the API key once
+D=$(sudo mktemp -d)
+sudo git clone -q --depth 1 --branch v0.2.3 https://github.com/cardoner1993/agent-keybroker "$D"
+sudo bash "$D/deploy/macos/install.sh"         # asks for the API key once
 ```
+
+Run it from a fresh root-owned clone like this, not from your own checkout. The script runs as root, and an agent working as you can edit any file in your checkout, the script included. It refuses to run from a folder a non-root user can write.
 
 The script is safe to re-run. It:
 - creates the hidden user `_keybroker` with `dscl` (uid/gid 309, no shell, no password, no home);
-- installs into `/opt/keybroker`, owned by root, so your user can't change the code the service runs;
+- downloads its own Python 3.13 (python-build-standalone, checked against a pinned SHA-256) into `/opt/keybroker/python`. Homebrew and python.org Pythons are writable by admin users, so an agent could change the standard library the service imports;
+- installs keybroker from the clone into `/opt/keybroker`, owned by root, and checks that no file there can be changed by a non-root user;
 - keeps the key and signing key in `/opt/keybroker/etc` (700, owned by `_keybroker`);
-- turns on Touch ID for `sudo` (`/etc/pam.d/sudo_local`);
+- turns on Touch ID for `sudo` if `/etc/pam.d/sudo_local` doesn't exist yet;
 - starts the launchd service and checks it answers.
 
 A background service has no unlocked login Keychain, so the key lives in a file only `_keybroker` can read. Afterwards, delete any copy your own user can still read (Keychain item, env var, dotfile).
@@ -127,13 +131,14 @@ Tested on this setup with Claude Code started by `keybroker run`, approved with 
 
 ```bash
 sudo useradd --system --no-create-home --shell /usr/sbin/nologin keybroker
-sudo python3.12 -m venv /opt/keybroker                              # any Python 3.11+
-sudo /opt/keybroker/bin/pip install git+https://github.com/cardoner1993/agent-keybroker
+D=$(sudo mktemp -d) && sudo git clone -q --depth 1 --branch v0.2.3 https://github.com/cardoner1993/agent-keybroker "$D"
+sudo /usr/bin/python3 -m venv /opt/keybroker                         # a root-owned Python 3.11+, not pyenv or conda in a home dir
+sudo /opt/keybroker/bin/pip install "$D"
 sudo install -d -m 700 /etc/keybroker
 sudo sh -c '/opt/keybroker/bin/keybroker keygen > /etc/keybroker/signing-key'
 sudo sh -c 'read -rs K && printf %s "$K" > /etc/keybroker/anthropic'
-sudo cp deploy/grants.toml /etc/keybroker/
-sudo cp deploy/linux/keybroker.service /etc/systemd/system/
+sudo cp "$D/deploy/grants.toml" /etc/keybroker/
+sudo cp "$D/deploy/linux/keybroker.service" /etc/systemd/system/
 sudo systemctl enable --now keybroker
 ```
 
@@ -141,13 +146,13 @@ Everything in `/etc/keybroker` stays root-only. `LoadCredential=` hands the serv
 
 ### Windows (scheduled task as a local user)
 
-In an elevated PowerShell 7.1+. The venv goes under `C:\Program Files`, where normal users can't change the code the service runs.
+In an elevated PowerShell 7.1+. The venv goes under `C:\Program Files`, where normal users can't change the code the service runs. The base Python must be installed for all users (under `C:\Program Files`), not per user in `AppData`, or the venv imports a standard library your user can change.
 
 ```powershell
 $pw = Read-Host -AsSecureString "Password for the keybroker account"
 New-LocalUser keybroker -Password $pw -PasswordNeverExpires
 py -3.12 -m venv "C:\Program Files\keybroker"
-& "C:\Program Files\keybroker\Scripts\pip" install git+https://github.com/cardoner1993/agent-keybroker
+& "C:\Program Files\keybroker\Scripts\pip" install git+https://github.com/cardoner1993/agent-keybroker@v0.2.3
 New-Item -ItemType Directory C:\ProgramData\keybroker, C:\ProgramData\keybroker-logs
 & "C:\Program Files\keybroker\Scripts\keybroker" keygen | Set-Content -NoNewline C:\ProgramData\keybroker\signing-key
 Read-Host -MaskInput "API key" | Set-Content -NoNewline C:\ProgramData\keybroker\anthropic
@@ -206,10 +211,11 @@ An agent can check its own token with `GET <url>/.keybroker/whoami` (token requi
 
 - **The broker protects the key. It does not make a hijacked agent harmless.** An injected agent can still do anything its grant allows, until the token expires or its budget runs out. That is why grants should be narrow and tokens short. This is the confused-deputy problem, and no proxy solves it alone.
 - Tokens can't be revoked one by one yet. Rotate the signing key to revoke all of them. Request budgets live in memory and reset when the broker restarts.
-- An injected agent can run `keybroker run` itself and hope you approve a Touch ID prompt you didn't start. The launcher prints what is being asked for; read it. Agent instructions (`AGENTS.keybroker.md`) help but are not a control.
+- Approving a Touch ID prompt you didn't start gives the agent the key, not just a token. The agent can run `keybroker run --keybroker <anything>` or `sudo -u _keybroker cat ...` itself, the macOS dialog doesn't show the command, and the launcher's message can be faked. Approve only prompts that follow a command you typed. Agent instructions (`AGENTS.keybroker.md`) help but are not a control.
 - **The isolation is only as good as the boundary between agent and broker.** Anyone who can read `KEYBROKER_SIGNING_KEY` can mint tokens. Anything running as the broker's OS user can read the keys from wherever the broker reads them (env, Keychain, 1Password session) or from its memory. For an agent with shell access, run the broker as a different user or in a container.
 - Redaction matches exact bytes: a key returned base64-encoded or hashed is not caught.
 - `:` in a path is refused, which blocks APIs that use it (for example Gemini's `models/x:generateContent`).
+- Any local process can hold the 64 connection slots open (60 s idle timeout each) and lock other clients out.
 - Each request opens a new upstream connection (and TLS handshake). Fine for agents, not tuned for high throughput.
 - Not audited by a third party. Treat it as a well-tested starting point.
 
