@@ -21,6 +21,8 @@
         <string>/opt/keybroker/etc/signing-key</string>
         <key>KEYBROKER_SECRETS</key>
         <string>/opt/keybroker/etc</string>
+        <key>SSL_CERT_FILE</key>
+        <string>/etc/ssl/cert.pem</string>
     </dict>
     <key>RunAtLoad</key>
     <true/>
