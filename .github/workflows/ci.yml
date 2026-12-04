@@ -28,7 +28,7 @@ jobs:
       - run: uv run --python ${{ matrix.python }} pytest -q --cov --cov-report=xml
       - run: uv run --python ${{ matrix.python }} python demo.py
       - if: matrix.os == 'ubuntu-latest' && matrix.python == '3.13'
-        uses: codecov/codecov-action@v5
+        uses: codecov/codecov-action@v7
         with:
           files: coverage.xml
           token: ${{ secrets.CODECOV_TOKEN }}
