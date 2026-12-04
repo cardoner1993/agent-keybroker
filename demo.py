@@ -109,7 +109,7 @@ def agent() -> None:
     status, body = call("/notes/1", tok=f"{head}.{forged_payload}.{sig}")
     rows.append(("Extend its token by a year", f"{status} {error(body)}"))
 
-    for n in range(1, 11):
+    for n in range(1, 11):  # noqa: B007
         status, body = call("/notes/1")
         if status != 200:
             break

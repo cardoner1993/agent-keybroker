@@ -62,7 +62,7 @@ def check_template(name: str, template: str) -> None:
     try:
         template.format(secret="x")
     except (KeyError, IndexError, ValueError):
-        raise ValueError(f"grant {name}: template may only use {{secret}}")
+        raise ValueError(f"grant {name}: template may only use {{secret}}") from None
 
 
 def clean_path(raw: str) -> tuple[str, str]:

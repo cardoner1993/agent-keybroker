@@ -1,5 +1,11 @@
 # agent-keybroker
 
+[![ci](https://github.com/cardoner1993/agent-keybroker/actions/workflows/ci.yml/badge.svg)](https://github.com/cardoner1993/agent-keybroker/actions/workflows/ci.yml)
+[![codecov](https://codecov.io/gh/cardoner1993/agent-keybroker/graph/badge.svg)](https://codecov.io/gh/cardoner1993/agent-keybroker)
+[![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/cardoner1993/agent-keybroker/badge)](https://scorecard.dev/viewer/?uri=github.com/cardoner1993/agent-keybroker)
+![python](https://img.shields.io/badge/python-3.11%2B-blue)
+[![license](https://img.shields.io/badge/license-MIT-green)](LICENSE)
+
 Keep API keys out of your AI agents. A small local proxy holds the real keys and adds them to requests on the way out. The agent only ever holds a short-lived, scoped broker token.
 
 Pure Python standard library, no runtime dependencies.
@@ -210,7 +216,7 @@ An agent can check its own token with `GET <url>/.keybroker/whoami` (token requi
 ## Development
 
 ```bash
-uv run pytest           # 65 tests: forged/expired tokens, max_ttl, path tricks, smuggling, redirects, echo, budget, streaming, launcher
+uv run pytest           # 66 tests: forged/expired tokens, max_ttl, path tricks, smuggling, redirects, echo, budget, streaming, launcher
 uv run python demo.py
 ```
 
