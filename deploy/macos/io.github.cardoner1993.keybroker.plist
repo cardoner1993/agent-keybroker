@@ -14,6 +14,8 @@
         <string>/opt/keybroker/etc/grants.toml</string>
         <string>--audit</string>
         <string>/opt/keybroker/var/audit.jsonl</string>
+        <string>--revoked</string>
+        <string>/opt/keybroker/var/revoked</string>
     </array>
     <key>EnvironmentVariables</key>
     <dict>

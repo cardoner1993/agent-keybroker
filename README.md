@@ -109,7 +109,7 @@ The macOS recipe is tested end to end. The Linux and Windows recipes are reviewe
 
 ```bash
 D=$(sudo mktemp -d)
-sudo git clone -q --depth 1 --branch v0.2.3 https://github.com/cardoner1993/agent-keybroker "$D"
+sudo git clone -q --depth 1 --branch v0.2.4 https://github.com/cardoner1993/agent-keybroker "$D"
 sudo bash "$D/deploy/macos/install.sh"         # asks for the API key once
 ```
 
@@ -131,7 +131,7 @@ Tested on this setup with Claude Code started by `keybroker run`, approved with 
 
 ```bash
 sudo useradd --system --no-create-home --shell /usr/sbin/nologin keybroker
-D=$(sudo mktemp -d) && sudo git clone -q --depth 1 --branch v0.2.3 https://github.com/cardoner1993/agent-keybroker "$D"
+D=$(sudo mktemp -d) && sudo git clone -q --depth 1 --branch v0.2.4 https://github.com/cardoner1993/agent-keybroker "$D"
 sudo /usr/bin/python3 -m venv /opt/keybroker                         # a root-owned Python 3.11+, not pyenv or conda in a home dir
 sudo /opt/keybroker/bin/pip install "$D"
 sudo install -d -m 700 /etc/keybroker
@@ -152,7 +152,7 @@ In an elevated PowerShell 7.1+. The venv goes under `C:\Program Files`, where no
 $pw = Read-Host -AsSecureString "Password for the keybroker account"
 New-LocalUser keybroker -Password $pw -PasswordNeverExpires
 py -3.12 -m venv "C:\Program Files\keybroker"
-& "C:\Program Files\keybroker\Scripts\pip" install git+https://github.com/cardoner1993/agent-keybroker@v0.2.3
+& "C:\Program Files\keybroker\Scripts\pip" install git+https://github.com/cardoner1993/agent-keybroker@v0.2.4
 New-Item -ItemType Directory C:\ProgramData\keybroker, C:\ProgramData\keybroker-logs
 & "C:\Program Files\keybroker\Scripts\keybroker" keygen | Set-Content -NoNewline C:\ProgramData\keybroker\signing-key
 Read-Host -MaskInput "API key" | Set-Content -NoNewline C:\ProgramData\keybroker\anthropic
@@ -163,7 +163,7 @@ icacls C:\ProgramData\keybroker-logs /inheritance:r /grant:r "keybroker:(OI)(CI)
 [Environment]::SetEnvironmentVariable("KEYBROKER_SECRETS", "C:\ProgramData\keybroker", "Machine")
 
 $action = New-ScheduledTaskAction -Execute "C:\Program Files\keybroker\Scripts\keybroker.exe" `
-  -Argument 'serve --config C:\ProgramData\keybroker\grants.toml --audit C:\ProgramData\keybroker-logs\audit.jsonl'
+  -Argument 'serve --config C:\ProgramData\keybroker\grants.toml --audit C:\ProgramData\keybroker-logs\audit.jsonl --revoked C:\ProgramData\keybroker\revoked'
 $settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit 0 -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries `
   -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1)
 Register-ScheduledTask keybroker -Action $action -Settings $settings -Trigger (New-ScheduledTaskTrigger -AtStartup) `
@@ -186,6 +186,17 @@ The broker refuses any token that lives longer than the grant's `max_ttl`, even 
 
 An agent can check its own token with `GET <url>/.keybroker/whoami` (token required): grant, expiry, requests left. There is no unauthenticated discovery endpoint on purpose, so an injected agent gets no map of your grants. `AGENTS.keybroker.md` is a short instruction block to paste into your agent's instructions.
 
+## Cancel one token (`keybroker revoke`)
+
+Find the token's `jti` in the audit log, then cancel it across the same privilege boundary that issues tokens:
+
+```bash
+sudo -k -u _keybroker /opt/keybroker/bin/keybroker revoke 2f1609d7b00a05c0   # macOS (Touch ID)
+sudo /opt/keybroker/bin/keybroker revoke 2f1609d7b00a05c0                    # Linux
+```
+
+On Windows, from an elevated shell: `keybroker revoke <jti> --file C:\ProgramData\keybroker\revoked`. `revoke` also takes a whole `kb1.` token. It appends the id to the file the broker was started with (`serve --revoked`), and the broker refuses that token from its next request with `401 token revoked`, without a restart. Both `serve --revoked` and `revoke --file` default to the path above for your OS. The agent can't write that file, so it can't undo a revocation. Tested on macOS; the Linux and Windows paths haven't been run yet. To cancel every token at once, rotate the signing key.
+
 ## Use cases
 
 - **Coding agents (Claude Code, Codex, Aider, your own).** `keybroker run --grant anthropic -- claude` starts the agent with `ANTHROPIC_BASE_URL` pointing at the broker and a broker token in `ANTHROPIC_AUTH_TOKEN`. Tested with Claude Code (broker as the same user, macOS): streamed answers and tool use work, only `POST /v1/messages` is needed, the agent's shell sees the `kb1` token and no key, and an expired token ends the session with a clean 401 (the broker sends `x-should-retry: false` so the SDK does not retry). Claude Code warns that claude.ai connectors are off while an API auth source is set.
@@ -199,7 +210,7 @@ An agent can check its own token with `GET <url>/.keybroker/whoami` (token requi
 
 1. `Host` header is the broker's own loopback address (blocks DNS-rebinding web pages), at most 64 connections at once.
 2. The grant exists (`/<grant>/...`).
-3. Broker token: HMAC-SHA256 signature (constant-time compare), not expired, issued for this grant, lifetime within the grant's `max_ttl`.
+3. Broker token: HMAC-SHA256 signature (constant-time compare), not expired, not revoked, issued for this grant, lifetime within the grant's `max_ttl`.
 4. Method is allowed. Method-override headers and `_method`-style query parameters are dropped or refused.
 5. Path: decoded once. It rejects double encoding, segments starting with `..`, `.` segments, `//`, `\`, `@`, `:`, `;`, and anything outside printable ASCII, then matches the allowlist. The path sent upstream is re-encoded from the checked one.
 6. Body: strict `Content-Length` (digits only, body must be complete), no chunked uploads, 50 MB cap. Request budget (`--max-requests`), counted per token, thread-safe.
@@ -210,7 +221,7 @@ An agent can check its own token with `GET <url>/.keybroker/whoami` (token requi
 ## Limits (read these)
 
 - **The broker protects the key. It does not make a hijacked agent harmless.** An injected agent can still do anything its grant allows, until the token expires or its budget runs out. That is why grants should be narrow and tokens short. This is the confused-deputy problem, and no proxy solves it alone.
-- Tokens can't be revoked one by one yet. Rotate the signing key to revoke all of them. Request budgets live in memory and reset when the broker restarts.
+- Revoking a token stops its next request, not one already streaming. Request budgets live in memory and reset when the broker restarts.
 - Approving a Touch ID prompt you didn't start gives the agent the key, not just a token. The agent can run `keybroker run --keybroker <anything>` or `sudo -u _keybroker cat ...` itself, the macOS dialog doesn't show the command, and the launcher's message can be faked. Approve only prompts that follow a command you typed. Agent instructions (`AGENTS.keybroker.md`) help but are not a control.
 - **The isolation is only as good as the boundary between agent and broker.** Anyone who can read `KEYBROKER_SIGNING_KEY` can mint tokens. Anything running as the broker's OS user can read the keys from wherever the broker reads them (env, Keychain, 1Password session) or from its memory. For an agent with shell access, run the broker as a different user or in a container.
 - Redaction matches exact bytes: a key returned base64-encoded or hashed is not caught.
@@ -222,7 +233,7 @@ An agent can check its own token with `GET <url>/.keybroker/whoami` (token requi
 ## Development
 
 ```bash
-uv run pytest           # 66 tests: forged/expired tokens, max_ttl, path tricks, smuggling, redirects, echo, budget, streaming, launcher
+uv run pytest           # 71 tests: forged/expired tokens, max_ttl, path tricks, smuggling, redirects, echo, budget, streaming, launcher
 uv run python demo.py
 ```
 

@@ -1,5 +1,6 @@
 import http.client
 import json
+import os
 import sys
 import threading
 import time
@@ -62,6 +63,7 @@ class Broker(ThreadingHTTPServer):
         upstream_timeout: float = 300,
         max_body: int = 50 * 1024 * 1024,
         max_connections: int = 64,
+        revoked: str | None = None,
     ):
         super().__init__((host, port), Handler)
         self.grants = grants
@@ -74,6 +76,8 @@ class Broker(ThreadingHTTPServer):
         self.allowed_hosts = {f"127.0.0.1:{bound}", f"localhost:{bound}", f"{host}:{bound}"}
         self._audit = audit or sys.stderr
         self._used: dict[str, list] = {}
+        self.revoked_file = revoked
+        self._revoked: tuple = (None, set())
         self._lock = threading.Lock()
         self._slots = threading.BoundedSemaphore(max_connections)
 
@@ -115,6 +119,20 @@ class Broker(ThreadingHTTPServer):
             if len(self._used) > 10_000:
                 now = time.time()
                 self._used = {j: e for j, e in self._used.items() if e[1] >= now}
+
+    def is_revoked(self, jti: str) -> bool:
+        if not self.revoked_file:
+            return False
+        with self._lock:
+            try:
+                st = os.stat(self.revoked_file)
+            except FileNotFoundError:
+                return False
+            stamp = (st.st_ino, st.st_mtime_ns, st.st_size)  # append-only, so size alone catches every change
+            if stamp != self._revoked[0]:
+                with open(self.revoked_file) as f:
+                    self._revoked = stamp, {line.split()[0] for line in f if line.strip()}
+            return jti in self._revoked[1]
 
     def log(self, record: dict) -> None:
         line = scrub(json.dumps(record).encode(), self.secrets).decode()
@@ -181,6 +199,8 @@ class Handler(BaseHTTPRequestHandler):
             raise Denied(401, "missing broker token")
         claims = tokens.verify(self.server.key, auth[len("Bearer ") :])
         record["jti"] = claims["jti"]
+        if self.server.is_revoked(claims["jti"]):
+            raise Denied(401, "token revoked")
         if claims["grant"] != name:
             raise Denied(403, "token not valid for this grant")
         if "iat" not in claims or claims["exp"] - claims["iat"] > grant.max_ttl:
