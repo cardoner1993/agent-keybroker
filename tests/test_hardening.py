@@ -4,6 +4,7 @@ import gzip
 import http.client
 import io
 import json
+import re
 import socket
 import subprocess
 import sys
@@ -301,3 +302,20 @@ def test_denials_tell_sdks_not_to_retry(env):
     conn.request("GET", "/notes/notes/1", headers={"Authorization": f"Bearer {tokens.issue(KEY, 'notes', 1, now=time.time() - 100)}"})
     resp = conn.getresponse()
     assert (resp.status, resp.getheader("x-should-retry")) == (401, "false")
+
+
+def test_revoke_appends_the_jti_from_an_id_or_a_whole_token(tmp_path):
+    f = tmp_path / "revoked"
+    assert run_cli("revoke", "not-a-jti", "--file", str(f)).returncode != 0
+    assert not f.exists()
+    token = tokens.issue(b"s" * 40, "anthropic", ttl=60)
+    jti = tokens.verify(b"s" * 40, token)["jti"]
+    assert run_cli("revoke", token, "--file", str(f)).returncode == 0
+    assert run_cli("revoke", "0123456789abcdef", "--file", str(f)).returncode == 0
+    assert [line.split()[0] for line in f.read_text().splitlines()] == [jti, "0123456789abcdef"]
+
+
+def test_serve_reads_the_file_revoke_writes_by_default():
+    default = re.compile(r"\(default (\S+)\)")
+    serve, revoke = (" ".join(run_cli(cmd, "--help").stdout.split()) for cmd in ("serve", "revoke"))
+    assert default.findall(serve)[-1] == default.findall(revoke)[-1]

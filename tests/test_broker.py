@@ -251,3 +251,26 @@ def test_streaming_is_delivered_incrementally_and_redacted():
         for server in (broker, upstream):
             server.shutdown()
             server.server_close()
+
+
+def test_revoked_token_is_refused_without_a_restart_and_after_one(env, tmp_path):
+    revoked = tmp_path / "revoked"
+    env.broker.revoked_file = str(revoked)
+    victim, bystander = tokens.issue(KEY, "notes", ttl=60), tokens.issue(KEY, "notes", ttl=60)
+    assert call(env, "/notes/1", victim)[0] == 200
+    revoked.write_text(f"junk\n{tokens.verify(KEY, victim)['jti']} 1796297680\n")
+    status, _, body = call(env, "/notes/1", victim)
+    assert (status, json.loads(body)) == (401, {"error": "token revoked"})
+    assert call(env, "/.keybroker/whoami", victim)[0] == 401
+    assert call(env, "/notes/1", bystander)[0] == 200
+    assert '"denied": "token revoked"' in env.audit.getvalue()
+    restarted = Broker(env.broker.grants, KEY, port=0, revoked=str(revoked))
+    try:
+        assert restarted.is_revoked(tokens.verify(KEY, victim)["jti"])
+    finally:
+        restarted.server_close()
+
+
+def test_missing_revocation_file_revokes_nothing(env, tmp_path):
+    env.broker.revoked_file = str(tmp_path / "absent")
+    assert call(env, "/notes/1")[0] == 200

@@ -1,18 +1,20 @@
 import argparse
+import json
 import os
 import re
 import secrets
 import shutil
 import subprocess
 import sys
+import time
 
 from . import tokens
 from .policy import load_grants, read_grant_table
 from .proxy import Broker
 
 DEFAULTS = {  # where the deploy recipes put things
-    "darwin": ("_keybroker", "/opt/keybroker/bin/keybroker", "/opt/keybroker/etc/grants.toml", "/opt/keybroker/etc/signing-key"),
-    "linux": ("root", "/opt/keybroker/bin/keybroker", "/etc/keybroker/grants.toml", "/etc/keybroker/signing-key"),
+    "darwin": ("_keybroker", "/opt/keybroker/bin/keybroker", "/opt/keybroker/etc/grants.toml", "/opt/keybroker/etc/signing-key", "/opt/keybroker/var/revoked"),
+    "linux": ("root", "/opt/keybroker/bin/keybroker", "/etc/keybroker/grants.toml", "/etc/keybroker/signing-key", "/var/lib/keybroker/revoked"),
 }
 
 
@@ -82,8 +84,22 @@ def cmd_run(args) -> None:
     os.execvpe(command[0], command, env)
 
 
+def cmd_revoke(args) -> None:
+    jti = args.token
+    if jti.startswith(tokens.PREFIX + "."):
+        try:
+            jti = json.loads(tokens._unb64(jti.split(".")[1]))["jti"]
+        except (ValueError, KeyError, IndexError):
+            sys.exit("keybroker revoke: can't read that token")
+    if not re.fullmatch(r"[0-9a-f]{16}", jti):
+        sys.exit("keybroker revoke: give a token id (16 hex chars, the jti in the audit log) or a whole kb1 token")
+    with open(args.file, "a") as f:
+        f.write(f"{jti} {int(time.time())}\n")
+    print(f"revoked {jti} (added to {args.file})")
+
+
 def main(argv=None) -> None:
-    user, binary, config, key_file = DEFAULTS.get(sys.platform, DEFAULTS["linux"])
+    user, binary, config, key_file, revoked = DEFAULTS.get(sys.platform, DEFAULTS["linux"])
     p = argparse.ArgumentParser(prog="keybroker", description="Keep API keys out of your agents.")
     sub = p.add_subparsers(dest="cmd", required=True)
 
@@ -92,6 +108,7 @@ def main(argv=None) -> None:
     serve.add_argument("--host", default="127.0.0.1")
     serve.add_argument("--port", type=int, default=8787)
     serve.add_argument("--audit", help="append JSONL audit records here (default: stderr)")
+    serve.add_argument("--revoked", default=revoked, help=f"revoked token ids, re-read when it changes (default {revoked})")
 
     issue = sub.add_parser("issue", help="print a scoped broker token")
     issue.add_argument("grant")
@@ -112,6 +129,10 @@ def main(argv=None) -> None:
     run.add_argument("--same-user", action="store_true", help="no sudo: for trying it out, gives no isolation")
     run.add_argument("command", nargs=argparse.REMAINDER)
 
+    revoke = sub.add_parser("revoke", help="cancel one token, by its jti or the whole token")
+    revoke.add_argument("token")
+    revoke.add_argument("--file", default=revoked, help=f"revocation file the broker reads (default {revoked})")
+
     sub.add_parser("keygen", help="print a new signing key")
 
     args = p.parse_args(argv)
@@ -121,11 +142,13 @@ def main(argv=None) -> None:
         cmd_issue(args)
     elif args.cmd == "run":
         cmd_run(args)
+    elif args.cmd == "revoke":
+        cmd_revoke(args)
     else:
         if args.host not in ("127.0.0.1", "localhost"):
             print(f"keybroker: listening on {args.host}; anyone who can reach it can try tokens", file=sys.stderr)
         audit = open(args.audit, "a") if args.audit else None
-        broker = Broker(load_grants(args.config), _signing_key(), host=args.host, port=args.port, audit=audit)
+        broker = Broker(load_grants(args.config), _signing_key(), host=args.host, port=args.port, audit=audit, revoked=args.revoked)
         print(f"keybroker: {len(broker.grants)} grant(s) on {broker.url}", file=sys.stderr)
         try:
             broker.serve_forever()

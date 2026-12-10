@@ -1,7 +1,7 @@
 #!/bin/bash
 # Install keybroker as a launchd service running as the hidden user _keybroker.
 # Run it from a root-owned clone, never from a checkout an agent can write (see README):
-#   D=$(sudo mktemp -d) && sudo git clone -q --depth 1 --branch v0.2.3 https://github.com/cardoner1993/agent-keybroker "$D" && sudo bash "$D/deploy/macos/install.sh"
+#   D=$(sudo mktemp -d) && sudo git clone -q --depth 1 --branch v0.2.4 https://github.com/cardoner1993/agent-keybroker "$D" && sudo bash "$D/deploy/macos/install.sh"
 # Safe to re-run: it reinstalls the code from the clone and restarts the service, the keys are kept.
 set -euo pipefail
 

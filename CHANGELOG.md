@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.4 (10/12/2026)
+- `keybroker revoke <jti>` cancels one token. It appends to a revocation file (`serve --revoked`) that only the service user or root can write; the broker re-reads it when it changes, so the token gets `401 token revoked` from its next request, without a restart, and stays revoked after one.
+- Deploy recipes pass `--revoked`: `/opt/keybroker/var/revoked` (macOS), `/var/lib/keybroker/revoked` with `StateDirectory=` (Linux), `C:\ProgramData\keybroker\revoked` (Windows).
+
 ## 0.2.3 (04/12/2026)
 Security fixes from an audit:
 - macOS: the service ran on a Homebrew or python.org Python, whose standard library admin users (so an agent running as you) can change. `install.sh` now installs its own Python 3.13 into `/opt/keybroker/python` (pinned SHA-256), checks that nothing the service runs is writable by a non-root user, and rebuilds an existing install.
